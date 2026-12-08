@@ -65,7 +65,7 @@ Tested across two distinct MoE geometries (`256E top-8` Qwen/DeepSeek-style and 
 ## Quick Start
 
 ```bash
-pip install mixmoe
+pip install mixmoe-runtime
 
 # Run unit tests (22/22 passing: 8..512E allocator, MLX MixSwitchGLU, Triton/PyTorch INT4/INT2 parity)
 PYTHONPATH=src pytest -v
