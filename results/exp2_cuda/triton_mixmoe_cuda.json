@@ -1,0 +1,115 @@
+{
+  "gpu": "NVIDIA L4",
+  "geometries": {
+    "fine_grained_256E_top8": {
+      "shape": {
+        "E": 256,
+        "K": 2048,
+        "N": 1024,
+        "top_k": 8
+      },
+      "fp16_mib": 1024.0,
+      "modes": {
+        "uniform_int4_4.0bw": {
+          "bank_mib": 288.63,
+          "compression_vs_fp16": 3.55,
+          "avg_bits": 4.0,
+          "latencies_us": {
+            "M=1": 119.81,
+            "M=4": 393.22,
+            "M=8": 1032.19
+          },
+          "max_abs_err_vs_pytorch": 0.003906
+        },
+        "mixmoe_50_50_3.0bw": {
+          "bank_mib": 224.0,
+          "compression_vs_fp16": 4.57,
+          "avg_bits": 3.0,
+          "latencies_us": {
+            "M=1": 120.83,
+            "M=4": 429.57,
+            "M=8": 946.18
+          },
+          "max_abs_err_vs_pytorch": 0.003906
+        },
+        "mixmoe_25_75_2.5bw": {
+          "bank_mib": 192.0,
+          "compression_vs_fp16": 5.33,
+          "avg_bits": 2.5,
+          "latencies_us": {
+            "M=1": 120.83,
+            "M=4": 451.58,
+            "M=8": 991.23
+          },
+          "max_abs_err_vs_pytorch": 0.003906
+        },
+        "uniform_int2_2.0bw": {
+          "bank_mib": 161.13,
+          "compression_vs_fp16": 6.36,
+          "avg_bits": 2.0,
+          "latencies_us": {
+            "M=1": 119.81,
+            "M=4": 451.58,
+            "M=8": 958.98
+          },
+          "max_abs_err_vs_pytorch": 0.003906
+        }
+      }
+    },
+    "coarse_16E_top2": {
+      "shape": {
+        "E": 16,
+        "K": 4096,
+        "N": 2048,
+        "top_k": 2
+      },
+      "fp16_mib": 256.0,
+      "modes": {
+        "uniform_int4_4.0bw": {
+          "bank_mib": 74.5,
+          "compression_vs_fp16": 3.44,
+          "avg_bits": 4.0,
+          "latencies_us": {
+            "M=1": 144.38,
+            "M=4": 433.15,
+            "M=8": 887.81
+          },
+          "max_abs_err_vs_pytorch": 0.007812
+        },
+        "mixmoe_50_50_3.0bw": {
+          "bank_mib": 56.0,
+          "compression_vs_fp16": 4.57,
+          "avg_bits": 3.0,
+          "latencies_us": {
+            "M=1": 146.43,
+            "M=4": 420.3,
+            "M=8": 897.02
+          },
+          "max_abs_err_vs_pytorch": 0.007812
+        },
+        "mixmoe_25_75_2.5bw": {
+          "bank_mib": 48.0,
+          "compression_vs_fp16": 5.33,
+          "avg_bits": 2.5,
+          "latencies_us": {
+            "M=1": 145.41,
+            "M=4": 404.48,
+            "M=8": 949.25
+          },
+          "max_abs_err_vs_pytorch": 0.007812
+        },
+        "uniform_int2_2.0bw": {
+          "bank_mib": 44.5,
+          "compression_vs_fp16": 5.75,
+          "avg_bits": 2.0,
+          "latencies_us": {
+            "M=1": 143.36,
+            "M=4": 424.96,
+            "M=8": 906.24
+          },
+          "max_abs_err_vs_pytorch": 0.007812
+        }
+      }
+    }
+  }
+}

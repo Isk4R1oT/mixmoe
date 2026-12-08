@@ -1,0 +1,44 @@
+{
+  "uniform_3bit_gs128": {
+    "tok_s": 39.34,
+    "ppl": 1.4303,
+    "peak_memory_gib": 13.6,
+    "snippet": "```python\nfrom typing import List, Optional\n\n\ndef binary_search(sorted_list: List[int], target: int) -> Optional[int]:\n    \"\"\"\n    Perform binary search on a sorted list of integers.\n\n    Args:\n      "
+  },
+  "uniform_2bit_gs64": {
+    "tok_s": 39.72,
+    "ppl": 1.4873,
+    "peak_memory_gib": 10.79,
+    "snippet": "```python\ndef binary_search(sorted_list: list[int], target: int) -> int:\n    \"\"\"\n    Perform binary search on a sorted list of integers.\n    \n    Args:\n        sorted_list: A list of integers sorted i"
+  },
+  "mixmoe_50_50_masked_3.0bw": {
+    "tok_s": 30.76,
+    "ppl": 1.4014,
+    "peak_memory_gib": 14.54,
+    "effective_avg_bits": 2.999,
+    "moe_weight_gib": 13.122,
+    "hot_experts": 5116,
+    "cold_experts": 5124,
+    "snippet": "```python\ndef binary_search(arr: list[int], target: int) -> int:\n    \"\"\"\n    Perform binary search on a sorted list.\n\n    Args:\n        arr: A sorted list of integers.\n        target: The integer valu"
+  },
+  "mixmoe_25_75_masked_2.5bw": {
+    "tok_s": 32.72,
+    "ppl": 1.399,
+    "peak_memory_gib": 12.67,
+    "effective_avg_bits": 2.499,
+    "moe_weight_gib": 11.247,
+    "hot_experts": 2556,
+    "cold_experts": 7684,
+    "snippet": "```python\ndef binary_search(arr: list[int], target: int) -> int:\n    \"\"\"\n    Perform binary search on a sorted list.\n\n    Args:\n        arr: A sorted list of integers.\n        target: The integer valu"
+  },
+  "mixmoe_25_75_compact_2.5bw": {
+    "tok_s": 18.28,
+    "ppl": 1.399,
+    "peak_memory_gib": 12.64,
+    "effective_avg_bits": 2.499,
+    "moe_weight_gib": 11.247,
+    "hot_experts": 2556,
+    "cold_experts": 7684,
+    "snippet": "```python\ndef binary_search(arr: list[int], target: int) -> int:\n    \"\"\"\n    Perform binary search on a sorted list.\n\n    Args:\n        arr: A sorted list of integers.\n        target: The integer valu"
+  }
+}

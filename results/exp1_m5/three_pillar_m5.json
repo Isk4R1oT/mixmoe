@@ -1,0 +1,42 @@
+{
+  "mixmoe_report": {
+    "avg_bits": 2.499,
+    "moe_weight_gib": 11.247
+  },
+  "mixmoe_2.5bw_1tok": {
+    "tokens_generated": 200,
+    "elapsed_s": 5.969,
+    "tok_s": 33.5,
+    "verify_steps": 0,
+    "total_accepted": 0,
+    "mean_accepted_per_step": 0.0,
+    "mean_unique_experts_raw": 0.0,
+    "mean_unique_experts_budgeted": 0.0,
+    "peak_memory_gib": 13.21,
+    "snippet": "```python\nimport threading\n\n\nclass Node:\n    \"\"\"Doubly linked list node for LRU cache.\"\"\"\n    __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n    def __init__(self, key=None, value=N"
+  },
+  "3pillar_mixmoe_dflash2_lossless": {
+    "tokens_generated": 200,
+    "elapsed_s": 2.445,
+    "tok_s": 81.81,
+    "verify_steps": 18,
+    "total_accepted": 199,
+    "mean_accepted_per_step": 11.06,
+    "mean_unique_experts_raw": 0.0,
+    "mean_unique_experts_budgeted": 0.0,
+    "peak_memory_gib": 13.21,
+    "snippet": "```python\nimport threading\n\n\nclass Node:\n    \"\"\"Doubly linked list node for LRU cache.\"\"\"\n    __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n    def __init__(self, key=None, value=N"
+  },
+  "3pillar_mixmoe_dflash2_budget16": {
+    "tokens_generated": 200,
+    "elapsed_s": 2.991,
+    "tok_s": 66.86,
+    "verify_steps": 23,
+    "total_accepted": 199,
+    "mean_accepted_per_step": 8.65,
+    "mean_unique_experts_raw": 0.0,
+    "mean_unique_experts_budgeted": 0.0,
+    "peak_memory_gib": 13.21,
+    "snippet": "```python\nimport threading\nfrom typing import Dict, Optional\n\n\nclass Node:\n    \"\"\"Doubly linked list node for LRU cache.\"\"\"\n    __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n    de"
+  }
+}

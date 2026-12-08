@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mixmoe"
+version = "0.1.0"
+description = "Model-Agnostic Mixed-Precision Per-Expert Quantization Runtime (4-bit Hot / 2-bit Cold) for MoE LLMs on MLX (Apple Silicon) and Triton/vLLM (CUDA)."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "Igor Afonin" }]
+dependencies = [
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+cuda = ["torch>=2.3"]
+mlx = ["mlx>=0.22", "mlx-lm>=0.22"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://github.com/Isk4R1oT/mixmoe"
+Repository = "https://github.com/Isk4R1oT/mixmoe"
+Issues = "https://github.com/Isk4R1oT/mixmoe/issues"
+
+[project.entry-points."vllm.general_plugins"]
+mixmoe = "mixmoe.vllm_plugin:register"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mixmoe"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
