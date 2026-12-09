@@ -10,8 +10,10 @@ from mixmoe.config import MixMoEConfig  # noqa: E402
 from mixmoe.importance import allocate_mixed_precision_tiers  # noqa: E402
 from mixmoe.triton_mix_moe import (  # noqa: E402
     MixedPrecisionExpertBankTorch,
+    mix_moe_ffn_pytorch,
     mix_qmm_pytorch,
     pack_affine_int,
+    triton_mix_moe_ffn,
     triton_mix_qmm,
     unpack_affine_int,
 )
@@ -50,6 +52,24 @@ def test_mixed_precision_bank_memory_savings_and_qmm_parity() -> None:
     y_ref = mix_qmm_pytorch(x, e_ids, bank)
     y_out = triton_mix_qmm(x, e_ids, bank)
     assert y_out.shape == (3, 4, n_dim)
+    assert float((y_ref - y_out).abs().max().item()) < 1e-3
+
+
+def test_full_moe_ffn_triton_pytorch_parity() -> None:
+    torch.manual_seed(2)
+    e_cnt, h_dim, inter = 8, 128, 64
+    w13 = torch.randn((e_cnt, 2 * inter, h_dim), dtype=torch.float16) * 0.05
+    w2 = torch.randn((e_cnt, h_dim, inter), dtype=torch.float16) * 0.05
+    alloc = allocate_mixed_precision_tiers([np.arange(e_cnt, dtype=np.float64)], MixMoEConfig(hot_ratio=0.25, layer_adaptive=False))[0]
+    b13 = MixedPrecisionExpertBankTorch.from_dense(w13, alloc, group_size=64)
+    b2 = MixedPrecisionExpertBankTorch.from_dense(w2, alloc, group_size=64)
+
+    x = torch.randn((2, h_dim), dtype=torch.float16)
+    e_ids = torch.tensor([[0, 7], [1, 6]], dtype=torch.int32)
+    sc = torch.tensor([[0.6, 0.4], [0.7, 0.3]], dtype=torch.float16)
+    y_ref = mix_moe_ffn_pytorch(x, e_ids, sc, b13, b2)
+    y_out = triton_mix_moe_ffn(x, e_ids, sc, b13, b2)
+    assert y_out.shape == (2, h_dim)
     assert float((y_ref - y_out).abs().max().item()) < 1e-3
 
 

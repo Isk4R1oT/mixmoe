@@ -74,6 +74,13 @@ def test_mix_switch_glu_masked_and_compact_match_bit_exact(dispatch_mode: str) -
     max_err = float(mx.max(mx.abs(y_ref - y_tst)).item())
     assert max_err < 1e-3
 
+    # Also verify forward_weighted (Fused w2 + top-k reduce on Metal)
+    sc = mx.softmax(mx.random.normal((1, 3, 4)).astype(mx.float16), axis=-1)
+    fw_ref = (y_ref * sc[..., None]).sum(axis=-2)
+    fw_tst = mix_tst.forward_weighted(x, inds, sc)
+    mx.eval(fw_ref, fw_tst)
+    assert float(mx.max(mx.abs(fw_ref - fw_tst)).item()) < 1e-3
+
 
 @pytest.mark.parametrize("num_experts,top_k", [(8, 2), (32, 4), (64, 8)])
 def test_patch_any_moe_model_agnostic_geometries(num_experts: int, top_k: int) -> None:

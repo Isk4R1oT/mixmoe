@@ -1,0 +1,125 @@
+{
+  "gpu": "NVIDIA L4",
+  "geometries": {
+    "256E_top8_ffn": {
+      "shape": {
+        "E": 256,
+        "H": 2048,
+        "inter": 512,
+        "top_k": 8
+      },
+      "fp16_mib": 1536.0,
+      "fp16_cublas_us": {
+        "M=1": 446.98,
+        "M=4": 2151.42,
+        "M=8": 4208.64
+      },
+      "modes": {
+        "uniform_int4_4.0bw": {
+          "bank_mib": 432.94,
+          "compression_vs_fp16": 3.55,
+          "max_abs_err": 0.00293,
+          "latencies_us": {
+            "M=1": 119.81,
+            "M=4": 374.78,
+            "M=8": 959.49
+          },
+          "speedup_vs_fp16_M8": 4.39
+        },
+        "mixmoe_50_50_3.0bw": {
+          "bank_mib": 336.0,
+          "compression_vs_fp16": 4.57,
+          "max_abs_err": 0.002197,
+          "latencies_us": {
+            "M=1": 119.81,
+            "M=4": 393.73,
+            "M=8": 890.88
+          },
+          "speedup_vs_fp16_M8": 4.72
+        },
+        "mixmoe_25_75_2.5bw": {
+          "bank_mib": 288.0,
+          "compression_vs_fp16": 5.33,
+          "max_abs_err": 0.001953,
+          "latencies_us": {
+            "M=1": 129.02,
+            "M=4": 358.4,
+            "M=8": 949.76
+          },
+          "speedup_vs_fp16_M8": 4.43
+        },
+        "uniform_int2_2.0bw": {
+          "bank_mib": 241.69,
+          "compression_vs_fp16": 6.36,
+          "max_abs_err": 0.003906,
+          "latencies_us": {
+            "M=1": 129.02,
+            "M=4": 377.86,
+            "M=8": 826.37
+          },
+          "speedup_vs_fp16_M8": 5.09
+        }
+      }
+    },
+    "16E_top2_ffn": {
+      "shape": {
+        "E": 16,
+        "H": 4096,
+        "inter": 1024,
+        "top_k": 2
+      },
+      "fp16_mib": 384.0,
+      "fp16_cublas_us": {
+        "M=1": 491.52,
+        "M=4": 2092.03,
+        "M=8": 3928.06
+      },
+      "modes": {
+        "uniform_int4_4.0bw": {
+          "bank_mib": 111.75,
+          "compression_vs_fp16": 3.44,
+          "max_abs_err": 0.015625,
+          "latencies_us": {
+            "M=1": 165.89,
+            "M=4": 424.96,
+            "M=8": 793.6
+          },
+          "speedup_vs_fp16_M8": 4.95
+        },
+        "mixmoe_50_50_3.0bw": {
+          "bank_mib": 84.0,
+          "compression_vs_fp16": 4.57,
+          "max_abs_err": 0.011719,
+          "latencies_us": {
+            "M=1": 165.89,
+            "M=4": 435.2,
+            "M=8": 805.89
+          },
+          "speedup_vs_fp16_M8": 4.87
+        },
+        "mixmoe_25_75_2.5bw": {
+          "bank_mib": 72.0,
+          "compression_vs_fp16": 5.33,
+          "max_abs_err": 0.015625,
+          "latencies_us": {
+            "M=1": 167.94,
+            "M=4": 447.46,
+            "M=8": 842.24
+          },
+          "speedup_vs_fp16_M8": 4.66
+        },
+        "uniform_int2_2.0bw": {
+          "bank_mib": 66.75,
+          "compression_vs_fp16": 5.75,
+          "max_abs_err": 0.015625,
+          "latencies_us": {
+            "M=1": 180.22,
+            "M=4": 457.73,
+            "M=8": 830.46
+          },
+          "speedup_vs_fp16_M8": 4.73
+        }
+      }
+    }
+  }
+}

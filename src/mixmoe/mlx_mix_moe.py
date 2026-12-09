@@ -308,6 +308,54 @@ class MixSwitchGLU(nn.Module):
         cold_out = self.cold_bank.forward_slots(x_exp, cold_slots).squeeze(-2)
         return mx.where(is_hot[..., None], hot_out, cold_out)
 
+    def forward_weighted(self, x: mx.array, indices: mx.array, scores: mx.array) -> mx.array:
+        """Fused MoE FFN + weighted top-k reduction (`[..., H]`), skipping zero-score slots on Metal."""
+        orig_prefix = indices.shape[:-1]
+        num_tok = int(np.prod(orig_prefix))
+        if (
+            self.dispatch_mode == "metal"
+            and num_tok >= 2
+            and self.hot_bank is not None
+            and self.cold_bank is not None
+            and self.hot_bank.bits == 4
+            and self.cold_bank.bits == 2
+            and self.hot_bank.group_size == 64
+            and self.cold_bank.group_size == 64
+        ):
+            from mixmoe.mlx_metal_kernel import metal_mix_w2_reduce_gs64, metal_mix_w13_swiglu_gs64
+
+            act = metal_mix_w13_swiglu_gs64(
+                x,
+                indices,
+                self.is_hot_u32,
+                self.slot_lut,
+                self.hot_bank.w13_w,
+                self.hot_bank.w13_s,
+                self.hot_bank.w13_b,
+                self.cold_bank.w13_w,
+                self.cold_bank.w13_s,
+                self.cold_bank.w13_b,
+                inter_dim=self.inter_dim,
+                in_dim=int(x.shape[-1]),
+            )
+            return metal_mix_w2_reduce_gs64(
+                act,
+                indices,
+                scores,
+                self.is_hot_u32,
+                self.slot_lut,
+                self.hot_bank.w2_w,
+                self.hot_bank.w2_s,
+                self.hot_bank.w2_b,
+                self.cold_bank.w2_w,
+                self.cold_bank.w2_s,
+                self.cold_bank.w2_b,
+                out_dim=self.out_dim,
+                in_dim=self.inter_dim,
+            )
+        y = self(x, indices)
+        return (y * scores[..., None]).sum(axis=-2)
+
     def nbytes(self) -> int:
         total = int(self.is_hot_lut.nbytes + self.slot_lut.nbytes)
         if self.hot_bank is not None:
