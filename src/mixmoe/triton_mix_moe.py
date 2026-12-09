@@ -277,6 +277,7 @@ if HAS_TRITON:
     def _triton_mix_w13_swiglu_kernel(
         x_ptr,
         expert_ids_ptr,
+        scores_ptr,
         is_hot_ptr,
         local_slot_ptr,
         hot_w_ptr,
@@ -293,19 +294,22 @@ if HAS_TRITON:
     ) -> None:
         """Single-launch fused w13 (gate+up) + SwiGLU across INT4 Hot / INT2 Cold banks.
 
-        Computes both gate (`offs_n`) and up (`offs_n + INTER`) in the same K-loop so `x_vec`
-        is loaded ONCE, applies `silu(gate) * up` in registers, and writes `[num_slots, INTER]`.
+        Exits immediately in 1 cycle on zero-score / sentinel slots (`SpecMoE` budgeted drops).
         """
         slot_idx = tl.program_id(0)
         pid_n = tl.program_id(1)
 
-        tok_idx = slot_idx // TOP_K
-        expert_id = tl.load(expert_ids_ptr + slot_idx)
-        is_hot = tl.load(is_hot_ptr + expert_id)
-        local_slot = tl.load(local_slot_ptr + expert_id)
-
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
         mask_n = offs_n < INTER
+        sc_slot = tl.load(scores_ptr + slot_idx).to(tl.float32)
+        expert_id = tl.load(expert_ids_ptr + slot_idx)
+        if sc_slot == 0.0 or expert_id < 0:
+            tl.store(out_ptr + slot_idx * INTER + offs_n, tl.zeros((BLOCK_N,), dtype=tl.float16), mask=mask_n)
+            return
+
+        tok_idx = slot_idx // TOP_K
+        is_hot = tl.load(is_hot_ptr + expert_id)
+        local_slot = tl.load(local_slot_ptr + expert_id)
         offs_u = offs_n + INTER
         n2: tl.constexpr = INTER * 2
         n_groups: tl.constexpr = K // 64
@@ -402,8 +406,10 @@ if HAS_TRITON:
         pid_k = tl.program_id(2)
 
         tok_idx = slot_idx // TOP_K
-        expert_id = tl.load(expert_ids_ptr + slot_idx)
         score = tl.load(scores_ptr + slot_idx).to(tl.float32)
+        expert_id = tl.load(expert_ids_ptr + slot_idx)
+        if score == 0.0 or expert_id < 0:
+            return
         is_hot = tl.load(is_hot_ptr + expert_id)
         local_slot = tl.load(local_slot_ptr + expert_id)
 
@@ -522,11 +528,14 @@ def mix_moe_ffn_pytorch(
     out = torch.zeros((m_tok, w2_bank.out_dim), device=x.device, dtype=torch.float32)
     for m in range(m_tok):
         for s in range(top_k):
+            sc_val = float(scores[m, s].item())
             e_id = int(expert_ids[m, s].item())
+            if sc_val == 0.0 or e_id < 0:
+                continue
             slot = int(w2_bank.local_slot[e_id].item())
             w_e = w2_hot[slot] if int(w2_bank.is_hot[e_id].item()) else w2_cold[slot]
             y_e = torch.matmul(w_e.to(torch.float32), act[m, s].to(torch.float32))
-            out[m] += y_e * scores[m, s].to(torch.float32)
+            out[m] += y_e * sc_val
     return out.to(x.dtype)
 
 
@@ -559,6 +568,7 @@ def triton_mix_moe_ffn(
     _triton_mix_w13_swiglu_kernel[grid1](
         x_c,
         e_c.reshape(-1),
+        sc_c.reshape(-1),
         w13_bank.is_hot,
         w13_bank.local_slot,
         w13_bank.hot_w,

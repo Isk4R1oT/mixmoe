@@ -25,8 +25,16 @@ _MIX_W13_SWIGLU_GS64_SOURCE = r"""
     uint32_t inter_dim = params[0];
     uint32_t K = params[1];
     uint32_t TOP_K = params[2];
+    uint32_t HAS_SCORES = params[3];
     uint32_t n = tg_n * 4u + simd_id;
     if (n >= inter_dim) return;
+
+    if (HAS_SCORES != 0u && (float)scores[slot_idx] == 0.0f) {
+        if (lane == 0u) {
+            out[(size_t)slot_idx * (size_t)inter_dim + (size_t)n] = (T)0.0f;
+        }
+        return;
+    }
 
     uint32_t N2 = inter_dim * 2u;
     uint32_t tok_idx = slot_idx / TOP_K;
@@ -358,12 +366,13 @@ _KERNEL_CACHE: dict[str, object] = {}
 
 
 def _get_w13_swiglu_kernel() -> object:
-    if "w13_swiglu" not in _KERNEL_CACHE:
-        _KERNEL_CACHE["w13_swiglu"] = mx.fast.metal_kernel(
-            name="mixmoe_fused_w13_swiglu_gs64",
+    if "w13_swiglu_v2" not in _KERNEL_CACHE:
+        _KERNEL_CACHE["w13_swiglu_v2"] = mx.fast.metal_kernel(
+            name="mixmoe_fused_w13_swiglu_v2_gs64",
             input_names=[
                 "x",
                 "expert_ids",
+                "scores",
                 "is_hot_lut",
                 "slot_lut",
                 "hot_w",
@@ -377,7 +386,7 @@ def _get_w13_swiglu_kernel() -> object:
             output_names=["out"],
             source=_MIX_W13_SWIGLU_GS64_SOURCE,
         )
-    return _KERNEL_CACHE["w13_swiglu"]
+    return _KERNEL_CACHE["w13_swiglu_v2"]
 
 
 def _get_mix_qmv_kernel() -> object:
@@ -416,21 +425,26 @@ def metal_mix_w13_swiglu_gs64(
     cold_b: mx.array,
     inter_dim: int,
     in_dim: int,
+    *,
+    scores: mx.array | None = None,
 ) -> mx.array:
-    """Single-pass Metal fused w13 + SwiGLU returning `[..., TOP_K, inter_dim]`."""
+    """Single-pass Metal fused w13 + SwiGLU returning `[..., TOP_K, inter_dim]`, skipping zero-score slots."""
     orig_prefix = expert_ids.shape[:-1]
     top_k = int(expert_ids.shape[-1])
     x_2d = x.reshape(-1, in_dim)
     e_flat = expert_ids.reshape(-1).astype(mx.uint32)
     num_slots = int(e_flat.shape[0])
+    has_sc = 1 if scores is not None else 0
+    sc_flat = scores.reshape(-1).astype(x.dtype) if scores is not None else mx.ones((1,), dtype=x.dtype)
 
     n_tg = (inter_dim + 3) // 4
-    params = mx.array([inter_dim, in_dim, top_k], dtype=mx.uint32)
+    params = mx.array([inter_dim, in_dim, top_k, has_sc], dtype=mx.uint32)
     kern = _get_w13_swiglu_kernel()
     (out_flat,) = kern(
         inputs=[
             x_2d,
             e_flat,
+            sc_flat,
             is_hot_lut,
             slot_lut,
             hot_w,

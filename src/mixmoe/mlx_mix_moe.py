@@ -337,6 +337,7 @@ class MixSwitchGLU(nn.Module):
                 self.cold_bank.w13_b,
                 inter_dim=self.inter_dim,
                 in_dim=int(x.shape[-1]),
+                scores=scores,
             )
             return metal_mix_w2_reduce_gs64(
                 act,

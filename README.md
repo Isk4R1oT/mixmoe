@@ -51,6 +51,8 @@ Sources: [`src/mixmoe/triton_mix_moe.py`](src/mixmoe/triton_mix_moe.py), [`exper
 | `16E top-2` (`H=4096, inter=1024`) | **`MixMoE 50/50` (`3.0 b/w`)** | **`84.0 MiB`** | **`4.57×`** | `165.9 µs` | `435.2 µs` | **`805.9 µs`** | **`4.87×`** (`M=8`) |
 | `16E top-2` (`H=4096, inter=1024`) | **`MixMoE 25/75` (`2.5 b/w`)** | **`72.0 MiB`** | **`5.33×`** | `167.9 µs` | `447.5 µs` | **`842.2 µs`** | **`4.66×`** (`M=8`) |
 
+When paired with [`SpecMoE v0.3.0`](https://github.com/Isk4R1oT/specmoe) post-topK sentinel budgeting (`B=16`, `B=12`), both `w13` and `w2` kernels exit in 1 cycle on zero-score/sentinel slots (`v0.3.1`), cutting `256E top-8` `M=8` CUDA Graph verification latency further from `871.4 µs` to **`416.8 µs` (`2.09×` faster, `10.10×` vs FP16 cuBLAS)** at `B=16` and **`346.1 µs` (`2.52×` faster, `12.16×` vs FP16 cuBLAS)** at `B=12`.
+
 ---
 
 ## Architecture & 3-Pillar `moe-serve` Integration
