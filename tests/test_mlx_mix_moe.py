@@ -1,6 +1,8 @@
 """Unit tests for model-agnostic MLX MixSwitchGLU runtime (any MoE geometry)."""
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -101,3 +103,43 @@ def test_patch_any_moe_model_agnostic_geometries(num_experts: int, top_k: int) -
     assert not bool(mx.any(mx.isnan(y)).item())
     # Verify SpecMoE bridge exposes hot masks
     assert report.specmoe_budget_provider.get_resident_mask(0) is not None
+
+
+@pytest.mark.parametrize("m_tok", [2, 4, 7, 8, 11, 12, 16])
+@pytest.mark.parametrize("dtype", [mx.float16, mx.bfloat16])
+def test_metal_bitmask_coalesced_kernel_matches_reference(m_tok: int, dtype: Any) -> None:
+    mx.random.seed(42 + m_tok)
+    sglu = SwitchGLU(128, 64, 32)
+    mx.eval(sglu.parameters())
+
+    scores_imp = [np.linspace(1.0, 32.0, 32)]
+    cfg = MixMoEConfig(hot_ratio=0.25, hot_bits=4, cold_bits=2, hot_group_size=64, cold_group_size=64)
+    alloc = allocate_mixed_precision_tiers(scores_imp, cfg)[0]
+
+    mix_ref = MixSwitchGLU.from_switch_glu(sglu, alloc, cfg, dispatch_mode="metal_per_slot")
+    mix_coal = MixSwitchGLU.from_switch_glu(sglu, alloc, cfg, dispatch_mode="metal")
+
+    x = (mx.random.normal((1, m_tok, 128)) * 0.25).astype(dtype)
+    # Force strong Zipf overlap onto hot experts (24..31) plus cold tail + zeroed budgeted slots
+    rng = np.random.default_rng(100 + m_tok)
+    probs = np.array([1.0 / (33 - i) for i in range(32)], dtype=np.float64)
+    probs /= probs.sum()
+    inds_np = np.stack([rng.choice(32, size=8, replace=False, p=probs) for _ in range(m_tok)], axis=0)
+    inds = mx.array(inds_np[None, :, :], dtype=mx.uint32)
+
+    y_ref = mix_ref(x, inds)
+    y_coal = mix_coal(x, inds)
+    mx.eval(y_ref, y_coal)
+    tol = 2e-2 if dtype == mx.bfloat16 else 2e-3
+    assert float(mx.max(mx.abs(y_ref.astype(mx.float32) - y_coal.astype(mx.float32))).item()) < tol
+
+    raw_sc = mx.softmax(mx.random.normal((1, m_tok, 8)).astype(mx.float32), axis=-1)
+    # Zero out 2 slots per token to simulate SpecMoE expert-budgeted sentinel drops
+    keep = mx.array([1, 1, 1, 1, 1, 1, 0, 0], dtype=mx.float32)[None, None, :]
+    sc = (raw_sc * keep)
+    sc = (sc / mx.sum(sc, axis=-1, keepdims=True)).astype(dtype)
+
+    fw_ref = mix_ref.forward_weighted(x, inds, sc)
+    fw_coal = mix_coal.forward_weighted(x, inds, sc)
+    mx.eval(fw_ref, fw_coal)
+    assert float(mx.max(mx.abs(fw_ref.astype(mx.float32) - fw_coal.astype(mx.float32))).item()) < tol

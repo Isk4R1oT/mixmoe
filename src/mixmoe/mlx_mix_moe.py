@@ -227,13 +227,39 @@ class MixSwitchGLU(nn.Module):
             out = self.cold_bank.forward_slots(x_exp, self.slot_lut[indices])
             return out.squeeze(-2)
 
+        num_tok = int(np.prod(orig_prefix))
         if (
-            self.dispatch_mode == "metal"
+            self.dispatch_mode in ("metal", "metal_per_slot")
             and self.hot_bank.bits == 4
             and self.cold_bank.bits == 2
             and self.hot_bank.group_size == 64
             and self.cold_bank.group_size == 64
         ):
+            if self.dispatch_mode == "metal" and num_tok >= 6 and num_tok * k <= 256:
+                from mixmoe.mlx_metal_kernel import metal_mix_coalesced_ffn_gs64
+
+                return metal_mix_coalesced_ffn_gs64(
+                    x,
+                    indices,
+                    self.is_hot_u32,
+                    self.slot_lut,
+                    self.hot_bank.w13_w,
+                    self.hot_bank.w13_s,
+                    self.hot_bank.w13_b,
+                    self.cold_bank.w13_w,
+                    self.cold_bank.w13_s,
+                    self.cold_bank.w13_b,
+                    self.hot_bank.w2_w,
+                    self.hot_bank.w2_s,
+                    self.hot_bank.w2_b,
+                    self.cold_bank.w2_w,
+                    self.cold_bank.w2_s,
+                    self.cold_bank.w2_b,
+                    inter_dim=self.inter_dim,
+                    in_dim=h_dim,
+                    out_dim=self.out_dim,
+                )
+
             from mixmoe.mlx_metal_kernel import metal_mix_qmv_gs64, metal_mix_w13_swiglu_gs64
 
             act = metal_mix_w13_swiglu_gs64(
@@ -312,8 +338,9 @@ class MixSwitchGLU(nn.Module):
         """Fused MoE FFN + weighted top-k reduction (`[..., H]`), skipping zero-score slots on Metal."""
         orig_prefix = indices.shape[:-1]
         num_tok = int(np.prod(orig_prefix))
+        k = int(indices.shape[-1])
         if (
-            self.dispatch_mode == "metal"
+            self.dispatch_mode in ("metal", "metal_per_slot")
             and num_tok >= 2
             and self.hot_bank is not None
             and self.cold_bank is not None
@@ -322,6 +349,32 @@ class MixSwitchGLU(nn.Module):
             and self.hot_bank.group_size == 64
             and self.cold_bank.group_size == 64
         ):
+            if self.dispatch_mode == "metal" and num_tok >= 6 and num_tok * k <= 256:
+                from mixmoe.mlx_metal_kernel import metal_mix_coalesced_ffn_gs64
+
+                return metal_mix_coalesced_ffn_gs64(
+                    x,
+                    indices,
+                    self.is_hot_u32,
+                    self.slot_lut,
+                    self.hot_bank.w13_w,
+                    self.hot_bank.w13_s,
+                    self.hot_bank.w13_b,
+                    self.cold_bank.w13_w,
+                    self.cold_bank.w13_s,
+                    self.cold_bank.w13_b,
+                    self.hot_bank.w2_w,
+                    self.hot_bank.w2_s,
+                    self.hot_bank.w2_b,
+                    self.cold_bank.w2_w,
+                    self.cold_bank.w2_s,
+                    self.cold_bank.w2_b,
+                    inter_dim=self.inter_dim,
+                    in_dim=int(x.shape[-1]),
+                    out_dim=self.out_dim,
+                    scores=scores,
+                )
+
             from mixmoe.mlx_metal_kernel import metal_mix_w2_reduce_gs64, metal_mix_w13_swiglu_gs64
 
             act = metal_mix_w13_swiglu_gs64(

@@ -82,3 +82,31 @@ def test_vllm_plugin_controller_exposes_specmoe_bridge() -> None:
     mask = prov.get_resident_mask(0)
     assert mask is not None
     assert int(mask.sum()) == 2
+
+
+@pytest.mark.parametrize("m_tok", [2, 4, 8, 12, 16])
+def test_coalesced_and_per_slot_ffn_with_sentinel_drops_parity(m_tok: int) -> None:
+    torch.manual_seed(100 + m_tok)
+    e_cnt, h_dim, inter = 16, 128, 64
+    w13 = torch.randn((e_cnt, 2 * inter, h_dim), dtype=torch.float16) * 0.05
+    w2 = torch.randn((e_cnt, h_dim, inter), dtype=torch.float16) * 0.05
+    alloc = allocate_mixed_precision_tiers(
+        [np.arange(1, e_cnt + 1, dtype=np.float64)],
+        MixMoEConfig(hot_ratio=0.25, layer_adaptive=False),
+    )[0]
+    b13 = MixedPrecisionExpertBankTorch.from_dense(w13, alloc, group_size=64)
+    b2 = MixedPrecisionExpertBankTorch.from_dense(w2, alloc, group_size=64)
+
+    x = torch.randn((m_tok, h_dim), dtype=torch.float16)
+    e_ids = torch.randint(0, e_cnt, (m_tok, 4), dtype=torch.int32)
+    sc = torch.softmax(torch.randn((m_tok, 4), dtype=torch.float32), dim=-1).half()
+    # Drop last slot with sentinel -1 and weight 0.0 (SpecMoE post-topK budgeting)
+    e_ids[:, -1] = -1
+    sc[:, -1] = 0.0
+    sc = (sc.float() / sc.float().sum(dim=-1, keepdim=True)).half()
+
+    y_ref = mix_moe_ffn_pytorch(x, e_ids, sc, b13, b2)
+    y_coal = triton_mix_moe_ffn(x, e_ids, sc, b13, b2, coalesce_experts=True)
+    y_slot = triton_mix_moe_ffn(x, e_ids, sc, b13, b2, coalesce_experts=False)
+    assert float((y_ref.float() - y_coal.float()).abs().max().item()) < 2e-3
+    assert float((y_ref.float() - y_slot.float()).abs().max().item()) < 2e-3

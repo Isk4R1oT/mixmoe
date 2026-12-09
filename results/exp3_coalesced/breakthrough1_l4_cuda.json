@@ -1,0 +1,156 @@
+{
+  "gpu": "NVIDIA L4",
+  "pytorch": "2.14.1+cu130",
+  "parity_max_abs_err": {
+    "256E_top8_M8": 0.000977,
+    "256E_top8_M12": 0.000977,
+    "64E_top6_M8": 0.000244,
+    "16E_top2_M8": 0.000732
+  },
+  "regimes": {
+    "independent_zipf": {
+      "M=4": {
+        "slots": 32,
+        "unique_experts": 26,
+        "per_slot_v031_us": 360.45,
+        "tc_coalesced_bn32_sk2_us": 363.52,
+        "tc_coalesced_bn64_sk1_us": 317.44,
+        "tc_coalesced_best_us": 317.44,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.14,
+        "specmoe_budgets": {}
+      },
+      "M=8": {
+        "slots": 64,
+        "unique_experts": 40,
+        "per_slot_v031_us": 878.08,
+        "tc_coalesced_bn32_sk2_us": 749.06,
+        "tc_coalesced_bn64_sk1_us": 628.74,
+        "tc_coalesced_best_us": 628.74,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.4,
+        "specmoe_budgets": {
+          "B=20": {
+            "tc_coalesced_with_router_us": 292.86,
+            "speedup_vs_unbudgeted_per_slot": 3.0
+          },
+          "B=16": {
+            "tc_coalesced_with_router_us": 251.9,
+            "speedup_vs_unbudgeted_per_slot": 3.49
+          },
+          "B=12": {
+            "tc_coalesced_with_router_us": 239.62,
+            "speedup_vs_unbudgeted_per_slot": 3.66
+          }
+        }
+      },
+      "M=12": {
+        "slots": 96,
+        "unique_experts": 53,
+        "per_slot_v031_us": 1404.93,
+        "tc_coalesced_bn32_sk2_us": 1287.17,
+        "tc_coalesced_bn64_sk1_us": 1170.43,
+        "tc_coalesced_best_us": 1170.43,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.2,
+        "specmoe_budgets": {
+          "B=20": {
+            "tc_coalesced_with_router_us": 500.74,
+            "speedup_vs_unbudgeted_per_slot": 2.81
+          },
+          "B=16": {
+            "tc_coalesced_with_router_us": 462.85,
+            "speedup_vs_unbudgeted_per_slot": 3.04
+          },
+          "B=12": {
+            "tc_coalesced_with_router_us": 448.51,
+            "speedup_vs_unbudgeted_per_slot": 3.13
+          }
+        }
+      },
+      "M=16": {
+        "slots": 128,
+        "unique_experts": 63,
+        "per_slot_v031_us": 1843.2,
+        "tc_coalesced_bn32_sk2_us": 1389.57,
+        "tc_coalesced_bn64_sk1_us": 1266.69,
+        "tc_coalesced_best_us": 1266.69,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.46,
+        "specmoe_budgets": {}
+      }
+    },
+    "causal_speculative": {
+      "M=4": {
+        "slots": 32,
+        "unique_experts": 20,
+        "per_slot_v031_us": 363.52,
+        "tc_coalesced_bn32_sk2_us": 288.77,
+        "tc_coalesced_bn64_sk1_us": 249.86,
+        "tc_coalesced_best_us": 249.86,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.45,
+        "specmoe_budgets": {}
+      },
+      "M=8": {
+        "slots": 64,
+        "unique_experts": 26,
+        "per_slot_v031_us": 741.38,
+        "tc_coalesced_bn32_sk2_us": 403.46,
+        "tc_coalesced_bn64_sk1_us": 345.09,
+        "tc_coalesced_best_us": 345.09,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 2.15,
+        "specmoe_budgets": {
+          "B=20": {
+            "tc_coalesced_with_router_us": 292.86,
+            "speedup_vs_unbudgeted_per_slot": 2.53
+          },
+          "B=16": {
+            "tc_coalesced_with_router_us": 251.9,
+            "speedup_vs_unbudgeted_per_slot": 2.94
+          },
+          "B=12": {
+            "tc_coalesced_with_router_us": 240.64,
+            "speedup_vs_unbudgeted_per_slot": 3.08
+          }
+        }
+      },
+      "M=12": {
+        "slots": 96,
+        "unique_experts": 40,
+        "per_slot_v031_us": 1314.3,
+        "tc_coalesced_bn32_sk2_us": 1015.3,
+        "tc_coalesced_bn64_sk1_us": 924.67,
+        "tc_coalesced_best_us": 924.67,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.42,
+        "specmoe_budgets": {
+          "B=20": {
+            "tc_coalesced_with_router_us": 501.76,
+            "speedup_vs_unbudgeted_per_slot": 2.62
+          },
+          "B=16": {
+            "tc_coalesced_with_router_us": 464.9,
+            "speedup_vs_unbudgeted_per_slot": 2.83
+          },
+          "B=12": {
+            "tc_coalesced_with_router_us": 451.58,
+            "speedup_vs_unbudgeted_per_slot": 2.91
+          }
+        }
+      },
+      "M=16": {
+        "slots": 128,
+        "unique_experts": 45,
+        "per_slot_v031_us": 1758.21,
+        "tc_coalesced_bn32_sk2_us": 1155.07,
+        "tc_coalesced_bn64_sk1_us": 1052.67,
+        "tc_coalesced_best_us": 1052.67,
+        "best_tile_cfg": "bn64_sk1",
+        "lossless_speedup_vs_v031": 1.67,
+        "specmoe_budgets": {}
+      }
+    }
+  }
+}

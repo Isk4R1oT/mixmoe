@@ -1,0 +1,28 @@
+{
+  "mixmoe_avg_bits": 2.499,
+  "moe_weight_gib": 11.247,
+  "m5_16layer_256E_microbenchmark_us": {
+    "M=2": {"unique_experts": 11.5, "per_slot_v031_us": 237.5, "coalesced_v040_us": 227.8, "speedup": 1.04, "max_abs_err": 0.0},
+    "M=4": {"unique_experts": 16.3, "per_slot_v031_us": 325.1, "coalesced_v040_us": 314.2, "speedup": 1.03, "max_abs_err": 0.0},
+    "M=8": {"unique_experts": 23.8, "per_slot_v031_us": 572.4, "coalesced_v040_us": 459.7, "speedup": 1.25, "max_abs_err": 0.0},
+    "M=12": {"unique_experts": 29.8, "per_slot_v031_us": 833.8, "coalesced_v040_us": 642.4, "speedup": 1.30, "max_abs_err": 0.0},
+    "M=16": {"unique_experts": 37.4, "per_slot_v031_us": 1092.5, "coalesced_v040_us": 852.9, "speedup": 1.28, "max_abs_err": 0.0}
+  },
+  "qwen36_35b_uncontended_runs": {
+    "open_1tok_baseline": {"tokens_generated": 200, "tok_s": 47.15, "verify_steps": 0, "mean_accepted_per_step": 0.0, "exact_match": true, "peak_memory_gib": 13.14},
+    "open_k7_per_slot_v031": {"tokens_generated": 200, "tok_s": 98.59, "verify_steps": 50, "mean_accepted_per_step": 3.98, "exact_match": true, "peak_memory_gib": 13.16},
+    "open_k7_coalesced_v040": {"tokens_generated": 200, "tok_s": 98.48, "verify_steps": 50, "mean_accepted_per_step": 3.98, "exact_match": true, "peak_memory_gib": 13.15},
+    "edit_1tok_baseline": {"tokens_generated": 200, "tok_s": 45.23, "verify_steps": 0, "mean_accepted_per_step": 0.0, "exact_match": true, "peak_memory_gib": 13.19},
+    "edit_k11_per_slot_v031": {"tokens_generated": 200, "tok_s": 178.47, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.19},
+    "edit_k11_coalesced_v040": {"tokens_generated": 200, "tok_s": 186.89, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.19},
+    "edit_k15_per_slot_v031": {"tokens_generated": 200, "tok_s": 173.99, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.20},
+    "edit_k15_coalesced_v040": {"tokens_generated": 200, "tok_s": 175.05, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.20}
+  },
+  "qwen36_35b_desktop_memory_pressure_runs": {
+    "edit_1tok_baseline": {"tokens_generated": 200, "tok_s": 23.89, "verify_steps": 0, "mean_accepted_per_step": 0.0, "exact_match": true, "peak_memory_gib": 13.19},
+    "edit_k11_per_slot_v031": {"tokens_generated": 200, "tok_s": 99.88, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.19},
+    "edit_k11_coalesced_v040": {"tokens_generated": 200, "tok_s": 130.11, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.19, "speedup_vs_per_slot": 1.303},
+    "edit_k15_per_slot_v031": {"tokens_generated": 200, "tok_s": 113.15, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.20},
+    "edit_k15_coalesced_v040": {"tokens_generated": 200, "tok_s": 124.07, "verify_steps": 18, "mean_accepted_per_step": 11.06, "exact_match": true, "peak_memory_gib": 13.20, "speedup_vs_per_slot": 1.097}
+  }
+}

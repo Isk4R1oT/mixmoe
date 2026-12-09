@@ -466,6 +466,284 @@ if HAS_TRITON:
 
         tl.atomic_add(out_ptr + tok_idx * N + offs_n, acc * score, mask=mask_n)
 
+    @triton.jit
+    def _triton_build_expert_bitmask_kernel(
+        expert_ids_ptr,
+        scores_ptr,
+        unique_e_ptr,
+        tok_mask_ptr,
+        u_slots_ptr,
+        u_scores_ptr,
+        num_slots,
+        M_actual,
+        U_MAX: tl.constexpr,
+        TOP_K: tl.constexpr,
+        MAX_SLOTS: tl.constexpr,
+    ) -> None:
+        """1-CTA zero-sync bitmask compaction for `M <= 16` (`FULL CUDA Graph` safe, arbitrary `num_experts`)."""
+        offs_s = tl.arange(0, MAX_SLOTS)
+        valid_s = offs_s < num_slots
+        eids = tl.load(expert_ids_ptr + offs_s, mask=valid_s, other=-1).to(tl.int32)
+        scs = tl.load(scores_ptr + offs_s, mask=valid_s, other=0.0).to(tl.float32)
+
+        active = valid_s & (eids >= 0) & (scs != 0.0)
+        eids_clean = tl.where(active, eids, -1)
+
+        same = (eids_clean[:, None] == eids_clean[None, :]) & active[:, None] & active[None, :]
+        earlier = offs_s[None, :] < offs_s[:, None]
+        has_earlier = tl.max(tl.where(same & earlier, 1, 0), axis=1) != 0
+        is_first = active & (~has_earlier)
+
+        u_rank = tl.cumsum(is_first.to(tl.int32), axis=0) - 1
+        u_total = tl.sum(is_first.to(tl.int32), axis=0)
+        write_u = is_first & (u_rank < U_MAX)
+
+        tok_j = offs_s // TOP_K
+        mask_acc = tl.zeros((MAX_SLOTS,), dtype=tl.int32)
+
+        for m in range(0, M_actual):
+            in_m = same & (tok_j[None, :] == m)
+            has_m = tl.max(tl.where(in_m, 1, 0), axis=1) != 0
+            sc_m = tl.sum(tl.where(in_m, scs[None, :], 0.0), axis=1)
+            raw_slot = tl.min(tl.where(in_m, offs_s[None, :], MAX_SLOTS), axis=1)
+            slot_m = tl.where(has_m, raw_slot, 0)
+            mask_acc = mask_acc | tl.where(has_m, 1 << m, 0)
+            tl.store(u_slots_ptr + u_rank * 16 + m, slot_m, mask=write_u)
+            tl.store(u_scores_ptr + u_rank * 16 + m, sc_m, mask=write_u)
+
+        tl.store(unique_e_ptr + u_rank, eids_clean, mask=write_u)
+        tl.store(tok_mask_ptr + u_rank, mask_acc, mask=write_u)
+
+        tail_mask = (offs_s >= u_total) & (offs_s < U_MAX)
+        tl.store(unique_e_ptr + offs_s, -1, mask=tail_mask)
+        tl.store(tok_mask_ptr + offs_s, 0, mask=tail_mask)
+
+    @triton.jit
+    def _triton_coalesced_tc_w13_swiglu_kernel(
+        x_ptr,
+        unique_e_ptr,
+        tok_mask_ptr,
+        u_slots_ptr,
+        is_hot_ptr,
+        local_slot_ptr,
+        hot_w_ptr,
+        hot_s_ptr,
+        hot_z_ptr,
+        cold_w_ptr,
+        cold_s_ptr,
+        cold_z_ptr,
+        out_ptr,
+        M_actual,
+        INTER: tl.constexpr,
+        K: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ) -> None:
+        """Tensor-Core Bitmask-Coalesced fused `w13 + SwiGLU` (`[16, 64] x [64, BLOCK_N]`, 1x HBM read per unique expert)."""
+        u_idx = tl.program_id(0)
+        pid_n = tl.program_id(1)
+
+        expert_id = tl.load(unique_e_ptr + u_idx)
+        if expert_id < 0:
+            return
+        tmask = tl.load(tok_mask_ptr + u_idx)
+        if tmask == 0:
+            return
+
+        is_hot = tl.load(is_hot_ptr + expert_id)
+        local_slot = tl.load(local_slot_ptr + expert_id)
+
+        offs_m = tl.arange(0, 16)
+        tok_active = (((tmask >> offs_m) & 1) != 0) & (offs_m < M_actual)
+        safe_m = tl.where(tok_active, offs_m, 0)
+
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < INTER
+        offs_u = offs_n + INTER
+        n2: tl.constexpr = INTER * 2
+        n_groups: tl.constexpr = K // 64
+        offs_k = tl.arange(0, 64)
+
+        acc_g = tl.zeros((16, BLOCK_N), dtype=tl.float32)
+        acc_u = tl.zeros((16, BLOCK_N), dtype=tl.float32)
+
+        if is_hot != 0:
+            k_words: tl.constexpr = K // 8
+            w_base = local_slot * (n2 * k_words)
+            s_base = local_slot * (n2 * n_groups)
+            offs_w4 = tl.arange(0, 8)
+            shifts4 = tl.arange(0, 8) * 4
+
+            for g in range(0, n_groups):
+                x_tile = tl.load(
+                    x_ptr + safe_m[:, None] * K + (g * 64 + offs_k)[None, :],
+                    mask=tok_active[:, None],
+                    other=0.0,
+                ).to(tl.float16)
+                x_sum = tl.sum(x_tile.to(tl.float32), axis=1)
+
+                col_w = (g * 8 + offs_w4)[None, :]
+                pg = tl.load(hot_w_ptr + w_base + offs_n[:, None] * k_words + col_w, mask=mask_n[:, None], other=0)
+                pu = tl.load(hot_w_ptr + w_base + offs_u[:, None] * k_words + col_w, mask=mask_n[:, None], other=0)
+
+                qg_t = tl.trans(tl.reshape(((pg[:, :, None] >> shifts4[None, None, :]) & 0xF).to(tl.float16), (BLOCK_N, 64)))
+                qu_t = tl.trans(tl.reshape(((pu[:, :, None] >> shifts4[None, None, :]) & 0xF).to(tl.float16), (BLOCK_N, 64)))
+
+                dg = tl.dot(x_tile, qg_t)
+                du = tl.dot(x_tile, qu_t)
+
+                sg = tl.load(hot_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zg = tl.load(hot_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                su = tl.load(hot_s_ptr + s_base + offs_u * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zu = tl.load(hot_z_ptr + s_base + offs_u * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+
+                acc_g += dg * sg[None, :] + x_sum[:, None] * zg[None, :]
+                acc_u += du * su[None, :] + x_sum[:, None] * zu[None, :]
+        else:
+            k_words2: tl.constexpr = K // 16
+            w_base = local_slot * (n2 * k_words2)
+            s_base = local_slot * (n2 * n_groups)
+            offs_w2 = tl.arange(0, 4)
+            shifts2 = tl.arange(0, 16) * 2
+
+            for g in range(0, n_groups):
+                x_tile = tl.load(
+                    x_ptr + safe_m[:, None] * K + (g * 64 + offs_k)[None, :],
+                    mask=tok_active[:, None],
+                    other=0.0,
+                ).to(tl.float16)
+                x_sum = tl.sum(x_tile.to(tl.float32), axis=1)
+
+                col_w = (g * 4 + offs_w2)[None, :]
+                pg = tl.load(cold_w_ptr + w_base + offs_n[:, None] * k_words2 + col_w, mask=mask_n[:, None], other=0)
+                pu = tl.load(cold_w_ptr + w_base + offs_u[:, None] * k_words2 + col_w, mask=mask_n[:, None], other=0)
+
+                qg_t = tl.trans(tl.reshape(((pg[:, :, None] >> shifts2[None, None, :]) & 0x3).to(tl.float16), (BLOCK_N, 64)))
+                qu_t = tl.trans(tl.reshape(((pu[:, :, None] >> shifts2[None, None, :]) & 0x3).to(tl.float16), (BLOCK_N, 64)))
+
+                dg = tl.dot(x_tile, qg_t)
+                du = tl.dot(x_tile, qu_t)
+
+                sg = tl.load(cold_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zg = tl.load(cold_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                su = tl.load(cold_s_ptr + s_base + offs_u * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zu = tl.load(cold_z_ptr + s_base + offs_u * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+
+                acc_g += dg * sg[None, :] + x_sum[:, None] * zg[None, :]
+                acc_u += du * su[None, :] + x_sum[:, None] * zu[None, :]
+
+        act_tile = ((acc_g * tl.sigmoid(acc_g)) * acc_u).to(tl.float16)
+        slot_m = tl.load(u_slots_ptr + u_idx * 16 + offs_m, mask=tok_active, other=0)
+        tl.store(
+            out_ptr + slot_m[:, None] * INTER + offs_n[None, :],
+            act_tile,
+            mask=tok_active[:, None] & mask_n[None, :],
+        )
+
+    @triton.jit
+    def _triton_coalesced_tc_w2_reduce_kernel(
+        act_ptr,
+        unique_e_ptr,
+        tok_mask_ptr,
+        u_slots_ptr,
+        u_scores_ptr,
+        is_hot_ptr,
+        local_slot_ptr,
+        hot_w_ptr,
+        hot_s_ptr,
+        hot_z_ptr,
+        cold_w_ptr,
+        cold_s_ptr,
+        cold_z_ptr,
+        out_ptr,
+        M_actual,
+        N: tl.constexpr,
+        K: tl.constexpr,
+        SPLIT_K: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ) -> None:
+        """Tensor-Core Bitmask-Coalesced Split-K `w2 + weighted top-k reduction` (1x HBM read per unique expert)."""
+        u_idx = tl.program_id(0)
+        pid_n = tl.program_id(1)
+        pid_k = tl.program_id(2)
+
+        expert_id = tl.load(unique_e_ptr + u_idx)
+        if expert_id < 0:
+            return
+        tmask = tl.load(tok_mask_ptr + u_idx)
+        if tmask == 0:
+            return
+
+        is_hot = tl.load(is_hot_ptr + expert_id)
+        local_slot = tl.load(local_slot_ptr + expert_id)
+
+        offs_m = tl.arange(0, 16)
+        tok_active = (((tmask >> offs_m) & 1) != 0) & (offs_m < M_actual)
+        slot_m = tl.load(u_slots_ptr + u_idx * 16 + offs_m, mask=tok_active, other=0)
+        sc_m = tl.load(u_scores_ptr + u_idx * 16 + offs_m, mask=tok_active, other=0.0).to(tl.float32)
+
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < N
+        n_groups: tl.constexpr = K // 64
+        groups_per_split: tl.constexpr = n_groups // SPLIT_K
+        g_start = pid_k * groups_per_split
+        g_end = g_start + groups_per_split
+        offs_k = tl.arange(0, 64)
+
+        acc = tl.zeros((16, BLOCK_N), dtype=tl.float32)
+
+        if is_hot != 0:
+            k_words: tl.constexpr = K // 8
+            w_base = local_slot * (N * k_words)
+            s_base = local_slot * (N * n_groups)
+            offs_w4 = tl.arange(0, 8)
+            shifts4 = tl.arange(0, 8) * 4
+
+            for g in range(g_start, g_end):
+                a_tile = tl.load(
+                    act_ptr + slot_m[:, None] * K + (g * 64 + offs_k)[None, :],
+                    mask=tok_active[:, None],
+                    other=0.0,
+                ).to(tl.float16)
+                a_sum = tl.sum(a_tile.to(tl.float32), axis=1)
+
+                w_ptrs = hot_w_ptr + w_base + offs_n[:, None] * k_words + (g * 8 + offs_w4)[None, :]
+                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)
+                q_t = tl.trans(tl.reshape(((packed[:, :, None] >> shifts4[None, None, :]) & 0xF).to(tl.float16), (BLOCK_N, 64)))
+                dot_q = tl.dot(a_tile, q_t)
+
+                sc = tl.load(hot_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zp = tl.load(hot_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                acc += dot_q * sc[None, :] + a_sum[:, None] * zp[None, :]
+        else:
+            k_words2: tl.constexpr = K // 16
+            w_base = local_slot * (N * k_words2)
+            s_base = local_slot * (N * n_groups)
+            offs_w2 = tl.arange(0, 4)
+            shifts2 = tl.arange(0, 16) * 2
+
+            for g in range(g_start, g_end):
+                a_tile = tl.load(
+                    act_ptr + slot_m[:, None] * K + (g * 64 + offs_k)[None, :],
+                    mask=tok_active[:, None],
+                    other=0.0,
+                ).to(tl.float16)
+                a_sum = tl.sum(a_tile.to(tl.float32), axis=1)
+
+                w_ptrs = cold_w_ptr + w_base + offs_n[:, None] * k_words2 + (g * 4 + offs_w2)[None, :]
+                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)
+                q_t = tl.trans(tl.reshape(((packed[:, :, None] >> shifts2[None, None, :]) & 0x3).to(tl.float16), (BLOCK_N, 64)))
+                dot_q = tl.dot(a_tile, q_t)
+
+                sc = tl.load(cold_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zp = tl.load(cold_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                acc += dot_q * sc[None, :] + a_sum[:, None] * zp[None, :]
+
+        tl.atomic_add(
+            out_ptr + offs_m[:, None] * N + offs_n[None, :],
+            acc * sc_m[:, None],
+            mask=tok_active[:, None] & mask_n[None, :],
+        )
+
 
 def triton_mix_qmm(
     x: Any,
@@ -547,10 +825,16 @@ def triton_mix_moe_ffn(
     w2_bank: MixedPrecisionExpertBankTorch,
     *,
     block_n_w13: int = 32,
-    block_n_w2: int = 32,
-    split_k_w2: int = 2,
+    block_n_w2: int | None = None,
+    split_k_w2: int | None = None,
+    coalesce_experts: bool = True,
 ) -> Any:
-    """Full 2-launch Fused Triton MoE FFN (`w13+SwiGLU` + `Split-K w2+weighted reduce`), CUDA Graph safe."""
+    """Full Fused Triton MoE FFN (`w13+SwiGLU` + `Split-K w2+weighted reduce`), CUDA Graph safe.
+
+    When `coalesce_experts=True` and `2 <= M <= 16` (`M * TOP_K <= 256`), dispatches the
+    Bitmask-Coalesced FP16 Tensor-Core path (`[16, 64] x [64, BLOCK_N]` `tl.dot`), loading each
+    unique active expert strictly ONCE from HBM with zero token permutation or padding waste.
+    """
     if torch is None:
         raise RuntimeError("PyTorch is required")
     if not (HAS_TRITON and x.is_cuda):
@@ -562,6 +846,84 @@ def triton_mix_moe_ffn(
     m_tok, top_k = e_c.shape
     num_slots = m_tok * top_k
     inter = w13_bank.out_dim // 2
+    num_experts = int(w13_bank.is_hot.shape[0])
+    bn_w2_coal = 64 if block_n_w2 is None else block_n_w2
+    sk_w2_coal = 1 if split_k_w2 is None else split_k_w2
+
+    if coalesce_experts and 2 <= m_tok <= 16 and num_slots <= 256 and block_n_w13 >= 16 and bn_w2_coal >= 16:
+        max_slots = 32 if num_slots <= 32 else (64 if num_slots <= 64 else (128 if num_slots <= 128 else 256))
+        u_max = min(num_experts, num_slots)
+        unique_e = torch.empty((u_max,), device=x.device, dtype=torch.int32)
+        tok_mask = torch.empty((u_max,), device=x.device, dtype=torch.int32)
+        u_slots = torch.empty((u_max * 16,), device=x.device, dtype=torch.int32)
+        u_scores = torch.empty((u_max * 16,), device=x.device, dtype=torch.float32)
+
+        _triton_build_expert_bitmask_kernel[(1,)](
+            e_c.reshape(-1),
+            sc_c.reshape(-1),
+            unique_e,
+            tok_mask,
+            u_slots,
+            u_scores,
+            num_slots,
+            m_tok,
+            U_MAX=u_max,
+            TOP_K=top_k,
+            MAX_SLOTS=max_slots,
+            num_warps=1 if max_slots <= 32 else 4,
+        )
+
+        act = torch.empty((num_slots, inter), device=x.device, dtype=torch.float16)
+        grid1_c = (u_max, triton.cdiv(inter, block_n_w13))
+        _triton_coalesced_tc_w13_swiglu_kernel[grid1_c](
+            x_c,
+            unique_e,
+            tok_mask,
+            u_slots,
+            w13_bank.is_hot,
+            w13_bank.local_slot,
+            w13_bank.hot_w,
+            w13_bank.hot_s,
+            w13_bank.hot_z,
+            w13_bank.cold_w,
+            w13_bank.cold_s,
+            w13_bank.cold_z,
+            act,
+            m_tok,
+            INTER=inter,
+            K=w13_bank.in_dim,
+            BLOCK_N=block_n_w13,
+        )
+
+        n_groups_w2 = w2_bank.in_dim // 64
+        sk = sk_w2_coal if (n_groups_w2 % sk_w2_coal == 0 and sk_w2_coal >= 1) else 1
+        out_f32 = torch.zeros((m_tok, w2_bank.out_dim), device=x.device, dtype=torch.float32)
+        grid2_c = (u_max, triton.cdiv(w2_bank.out_dim, bn_w2_coal), sk)
+        _triton_coalesced_tc_w2_reduce_kernel[grid2_c](
+            act,
+            unique_e,
+            tok_mask,
+            u_slots,
+            u_scores,
+            w2_bank.is_hot,
+            w2_bank.local_slot,
+            w2_bank.hot_w,
+            w2_bank.hot_s,
+            w2_bank.hot_z,
+            w2_bank.cold_w,
+            w2_bank.cold_s,
+            w2_bank.cold_z,
+            out_f32,
+            m_tok,
+            N=w2_bank.out_dim,
+            K=w2_bank.in_dim,
+            SPLIT_K=sk,
+            BLOCK_N=bn_w2_coal,
+        )
+        return out_f32.to(x.dtype)
+
+    bn_w2_slot = 32 if block_n_w2 is None else block_n_w2
+    sk_w2_slot = 2 if split_k_w2 is None else split_k_w2
 
     act = torch.empty((num_slots, inter), device=x.device, dtype=torch.float16)
     grid1 = (num_slots, triton.cdiv(inter, block_n_w13))
@@ -585,9 +947,9 @@ def triton_mix_moe_ffn(
     )
 
     n_groups_w2 = w2_bank.in_dim // 64
-    sk = split_k_w2 if (n_groups_w2 % split_k_w2 == 0 and split_k_w2 >= 1) else 1
+    sk = sk_w2_slot if (n_groups_w2 % sk_w2_slot == 0 and sk_w2_slot >= 1) else 1
     out_f32 = torch.zeros((m_tok, w2_bank.out_dim), device=x.device, dtype=torch.float32)
-    grid2 = (num_slots, triton.cdiv(w2_bank.out_dim, block_n_w2), sk)
+    grid2 = (num_slots, triton.cdiv(w2_bank.out_dim, bn_w2_slot), sk)
     _triton_mix_w2_reduce_kernel[grid2](
         act,
         e_c.reshape(-1),
@@ -605,6 +967,6 @@ def triton_mix_moe_ffn(
         K=w2_bank.in_dim,
         TOP_K=top_k,
         SPLIT_K=sk,
-        BLOCK_N=block_n_w2,
+        BLOCK_N=bn_w2_slot,
     )
     return out_f32.to(x.dtype)
