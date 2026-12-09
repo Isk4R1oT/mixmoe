@@ -23,33 +23,32 @@ Both `INT4` (`8 values / int32`) and `INT2` (`16 values / int32`) pack cleanly i
 
 ## Live Hardware Benchmarks
 
-### 1. Apple Silicon `MacBook M5 (24 GB)` — `Qwen3.6-35B-A3B` (`MLX Metal`)
+### 1. Apple Silicon `MacBook M5 (24 GB)` — `Qwen3.6-35B-A3B` (`Fused Metal MSL Shader`, v0.2.0)
 
-Sources: [`experiments/exp1_m5_mixmoe_bench.py`](experiments/exp1_m5_mixmoe_bench.py), [`results/exp1_m5/qwen36_m5_mixmoe.json`](results/exp1_m5/qwen36_m5_mixmoe.json)  
-Streaming layer-by-layer conversion (`load_mlx_moe_as_mixmoe`) directly from a 4-bit checkpoint (stock 4-bit OOMs on 24 GB):
+Sources: [`src/mixmoe/mlx_metal_kernel.py`](src/mixmoe/mlx_metal_kernel.py), [`experiments/exp1_m5_mixmoe_bench.py`](experiments/exp1_m5_mixmoe_bench.py), [`experiments/exp3_three_pillar_m5.py`](experiments/exp3_three_pillar_m5.py)  
+Single-pass custom Metal MSL kernels (`mixmoe_fused_w13_swiglu_gs64` + 2-row `mixmoe_fused_qmv2_gs64`) streaming directly from 4-bit checkpoints without OOM:
 
-| Configuration (`Apple M5 24 GB`, `Qwen3.6-35B-A3B`) | Avg Bits | Peak RAM | Code PPL (↓) | 1-tok Decode |
-| :--- | :---: | ---: | :---: | ---: |
-| Stock 4-bit (`mlx-lm`) | `4.00 b/w` | OOM (`>20.4 GiB`) | — | — |
-| Uniform 3-bit (`Fused w13, gs=128`) | `3.00 b/w` | `13.60 GiB` | `1.4303` | `39.34 tok/s` |
-| Uniform 2-bit (`Fused w13, gs=64`) | `2.00 b/w` | `10.79 GiB` | `1.4873` | `39.72 tok/s` |
-| `MixMoE 50/50` (`4-bit Hot + 2-bit Cold`, `masked`) | `3.00 b/w` | `14.54 GiB` | `1.4014` | `30.76 tok/s` |
-| **`MixMoE 25/75` (`4-bit Hot + 2-bit Cold`, `masked`)** | **`2.50 b/w`** | **`12.67 GiB`** | **`1.3990`** *(beats 3-bit!)* | `32.72 tok/s` |
+| Configuration (`Apple M5 24 GB`, `Qwen3.6-35B-A3B`) | Avg Bits | Peak RAM | Code PPL (↓) | Decode Speed | vs `streamlx` (`20.63`) |
+| :--- | :---: | ---: | :---: | ---: | :---: |
+| Stock 4-bit (`mlx-lm`) | `4.00 b/w` | OOM (`>20.4 GiB`) | — | — | — |
+| Uniform 3-bit (`Fused w13, gs=128`) | `3.00 b/w` | `13.60 GiB` | `1.4303` | `39.34 tok/s` | `1.91×` |
+| Uniform 2-bit (`Fused w13, gs=64`) | `2.00 b/w` | `10.79 GiB` | `1.4873` | `39.72 tok/s` | `1.93×` |
+| **`MixMoE 25/75` (`Fused Metal MSL`, 1-tok)** | **`2.50 b/w`** | **`12.67 GiB`** | **`1.3990`** *(beats 3-bit!)* | **`44.58 tok/s`** *(+13.3% vs 3-bit!)* | **`2.16×`** |
+| **`3-Pillar Stack` (`ExpertFlow + MixMoE Metal + SpecMoE DFlash2`, lossless)** | **`2.50 b/w`** | **`13.20 GiB`** | **`1.3990`** | **`147.52 tok/s`** *(acc `11.06/12`)* | **`7.15×`** |
 
-*Honest MLX trade-off:* `MixMoE 25/75` delivers **lower PPL than uniform 3-bit (`1.3990` vs `1.4303`) in `0.93 GiB` less RAM (`12.67 GiB`)**, at a `~17%` single-token overhead (`32.7` vs `39.3 tok/s`) because MLX currently runs two separate `mx.gather_qmm` calls per layer. Composed with `SpecMoE` (`DFlash2` + Zero-Replay GDN, [`experiments/exp3_three_pillar_m5.py`](experiments/exp3_three_pillar_m5.py)), the 3-pillar stack preserves the exact same `11.06/12` acceptance rate at **`81.8+ tok/s` in `13.21 GiB` peak RAM**.
+### 2. NVIDIA `L4 (24 GB)` — Coalesced Fused Triton v2 Kernel (`FULL CUDA Graph`, v0.2.0)
 
-### 2. NVIDIA `L4 (24 GB)` — Single-Launch Fused Triton Kernel (`FULL CUDA Graph`)
+Sources: [`src/mixmoe/triton_mix_moe.py`](src/mixmoe/triton_mix_moe.py), [`experiments/exp2_cuda_triton_mixmoe.py`](experiments/exp2_cuda_triton_mixmoe.py), [`results/exp2_cuda/triton_mixmoe_cuda.json`](results/exp2_cuda/triton_mixmoe_cuda.json)  
+Coalesced packed `int32` loads (8 words/group for `INT4`, 4 words/group for `INT2`, 1 scale/zero load per group), captured inside `torch.cuda.CUDAGraph`, bit-exact to 1 FP16 ULP:
 
-Sources: [`experiments/exp2_cuda_triton_mixmoe.py`](experiments/exp2_cuda_triton_mixmoe.py), [`results/exp2_cuda/triton_mixmoe_cuda.json`](results/exp2_cuda/triton_mixmoe_cuda.json)  
-Tested across two distinct MoE geometries (`256E top-8` Qwen/DeepSeek-style and `16E top-2` Mixtral/GPT-OSS-style), bit-exact to 1 FP16 ULP (`max_abs_err = 0.00391` / `0.00781`), captured inside `torch.cuda.CUDAGraph`:
-
-| MoE Geometry | Mode | Weight Bank | vs FP16 | Max Err vs PyTorch | CG `M=1` | CG `M=4` | CG `M=8` |
-| :--- | :--- | ---: | :---: | :---: | ---: | ---: | ---: |
-| `256E top-8` (`K=2048, N=1024`) | Uniform `INT4` (`4.0 b/w`) | `288.6 MiB` | `3.55×` | `0.00391` | `119.8 µs` | `393.2 µs` | `1032.2 µs` |
-| `256E top-8` (`K=2048, N=1024`) | **`MixMoE 50/50` (`3.0 b/w`)** | **`224.0 MiB`** | **`4.57×`** | `0.00391` | `120.8 µs` | `429.6 µs` | **`946.2 µs`** (`-8.3%`) |
-| `256E top-8` (`K=2048, N=1024`) | **`MixMoE 25/75` (`2.5 b/w`)** | **`192.0 MiB`** | **`5.33×`** | `0.00391` | `120.8 µs` | `451.6 µs` | **`991.2 µs`** (`-4.0%`) |
-| `16E top-2` (`K=4096, N=2048`) | Uniform `INT4` (`4.0 b/w`) | `74.5 MiB` | `3.44×` | `0.00781` | `144.4 µs` | `433.1 µs` | `887.8 µs` |
-| `16E top-2` (`K=4096, N=2048`) | **`MixMoE 25/75` (`2.5 b/w`)** | **`48.0 MiB`** | **`5.33×`** | `0.00781` | `145.4 µs` | **`404.5 µs`** (`-6.6%`) | `949.2 µs` |
+| MoE Geometry | Mode | Weight Bank | vs FP16 | CG `M=1` | CG `M=4` | CG `M=8` (spec verify) | Speedup vs FP16 (`M=8`) |
+| :--- | :--- | ---: | :---: | ---: | ---: | ---: | :---: |
+| `256E top-8` (`K=2048, N=1024`) | `FP16 cuBLAS` (gather + bmm) | `1024.0 MiB` | `1.00×` | `252.9 µs` | `1465.3 µs` | `2827.8 µs` | `1.00×` |
+| `256E top-8` (`K=2048, N=1024`) | Uniform `INT4` (`4.0 b/w`) | `288.6 MiB` | `3.55×` | `79.9 µs` | `248.8 µs` | `591.9 µs` | `4.78×` |
+| `256E top-8` (`K=2048, N=1024`) | **`MixMoE 50/50` (`3.0 b/w`)** | **`224.0 MiB`** | **`4.57×`** | `81.9 µs` | `249.9 µs` | **`529.4 µs`** (`-10.6%` vs INT4) | **`5.34×`** |
+| `256E top-8` (`K=2048, N=1024`) | **`MixMoE 25/75` (`2.5 b/w`)** | **`192.0 MiB`** | **`5.33×`** | `81.9 µs` | `253.9 µs` | **`544.3 µs`** (`-8.0%` vs INT4) | **`5.20×`** |
+| `16E top-2` (`K=4096, N=2048`) | `FP16 cuBLAS` (gather + bmm) | `256.0 MiB` | `1.00×` | `298.0 µs` | `1425.4 µs` | `2628.6 µs` | `1.00×` |
+| `16E top-2` (`K=4096, N=2048`) | **`MixMoE 25/75` (`2.5 b/w`)** | **`48.0 MiB`** | **`5.33×`** | `114.8 µs` | `302.1 µs` | **`584.7 µs`** | **`4.50×`** |
 
 ---
 

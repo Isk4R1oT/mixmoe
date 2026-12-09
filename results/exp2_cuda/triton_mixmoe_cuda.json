@@ -9,15 +9,20 @@
         "top_k": 8
       },
       "fp16_mib": 1024.0,
+      "fp16_baseline_us": {
+        "M=1": 252.93,
+        "M=4": 1465.34,
+        "M=8": 2827.78
+      },
       "modes": {
         "uniform_int4_4.0bw": {
           "bank_mib": 288.63,
           "compression_vs_fp16": 3.55,
           "avg_bits": 4.0,
           "latencies_us": {
-            "M=1": 119.81,
-            "M=4": 393.22,
-            "M=8": 1032.19
+            "M=1": 79.87,
+            "M=4": 248.78,
+            "M=8": 591.87
           },
           "max_abs_err_vs_pytorch": 0.003906
         },
@@ -26,9 +31,9 @@
           "compression_vs_fp16": 4.57,
           "avg_bits": 3.0,
           "latencies_us": {
-            "M=1": 120.83,
-            "M=4": 429.57,
-            "M=8": 946.18
+            "M=1": 81.92,
+            "M=4": 249.86,
+            "M=8": 529.41
           },
           "max_abs_err_vs_pytorch": 0.003906
         },
@@ -37,22 +42,22 @@
           "compression_vs_fp16": 5.33,
           "avg_bits": 2.5,
           "latencies_us": {
-            "M=1": 120.83,
-            "M=4": 451.58,
-            "M=8": 991.23
+            "M=1": 81.92,
+            "M=4": 253.95,
+            "M=8": 544.27
           },
-          "max_abs_err_vs_pytorch": 0.003906
+          "max_abs_err_vs_pytorch": 0.007812
         },
         "uniform_int2_2.0bw": {
           "bank_mib": 161.13,
           "compression_vs_fp16": 6.36,
           "avg_bits": 2.0,
           "latencies_us": {
-            "M=1": 119.81,
-            "M=4": 451.58,
-            "M=8": 958.98
+            "M=1": 84.99,
+            "M=4": 270.34,
+            "M=8": 566.27
           },
-          "max_abs_err_vs_pytorch": 0.003906
+          "max_abs_err_vs_pytorch": 0.007812
         }
       }
     },
@@ -64,15 +69,20 @@
         "top_k": 2
       },
       "fp16_mib": 256.0,
+      "fp16_baseline_us": {
+        "M=1": 297.98,
+        "M=4": 1425.41,
+        "M=8": 2628.61
+      },
       "modes": {
         "uniform_int4_4.0bw": {
           "bank_mib": 74.5,
           "compression_vs_fp16": 3.44,
           "avg_bits": 4.0,
           "latencies_us": {
-            "M=1": 144.38,
-            "M=4": 433.15,
-            "M=8": 887.81
+            "M=1": 109.57,
+            "M=4": 286.72,
+            "M=8": 562.11
           },
           "max_abs_err_vs_pytorch": 0.007812
         },
@@ -81,9 +91,9 @@
           "compression_vs_fp16": 4.57,
           "avg_bits": 3.0,
           "latencies_us": {
-            "M=1": 146.43,
-            "M=4": 420.3,
-            "M=8": 897.02
+            "M=1": 113.66,
+            "M=4": 293.89,
+            "M=8": 570.37
           },
           "max_abs_err_vs_pytorch": 0.007812
         },
@@ -92,9 +102,9 @@
           "compression_vs_fp16": 5.33,
           "avg_bits": 2.5,
           "latencies_us": {
-            "M=1": 145.41,
-            "M=4": 404.48,
-            "M=8": 949.25
+            "M=1": 114.75,
+            "M=4": 302.08,
+            "M=8": 584.7
           },
           "max_abs_err_vs_pytorch": 0.007812
         },
@@ -103,9 +113,9 @@
           "compression_vs_fp16": 5.75,
           "avg_bits": 2.0,
           "latencies_us": {
-            "M=1": 143.36,
-            "M=4": 424.96,
-            "M=8": 906.24
+            "M=1": 115.71,
+            "M=4": 308.22,
+            "M=8": 594.9
           },
           "max_abs_err_vs_pytorch": 0.007812
         }

@@ -207,6 +207,9 @@ if HAS_TRITON:
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
     ) -> None:
+        # Optimized v2 kernel: BLOCK_K == GROUP_SIZE == 64.
+        # Loads packed int32 words ONCE (8 words/row for INT4, 4 words/row for INT2 = true 2x HBM cut)
+        # and loads 1 scale + 1 zero-point per row per group (zero redundant metadata loads).
         slot_idx = tl.program_id(0)
         pid_n = tl.program_id(1)
 
@@ -217,57 +220,55 @@ if HAS_TRITON:
 
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
         mask_n = offs_n < N
-        offs_k = tl.arange(0, BLOCK_K)
-        n_groups: tl.constexpr = K // GROUP_SIZE
+        n_groups: tl.constexpr = K // 64
+        offs_k = tl.arange(0, 64)
 
         acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
 
         if is_hot != 0:
-            # INT4 path: 8 values per int32
+            # INT4 Hot Bank: 8 int32 words per 64-element group
             k_words: tl.constexpr = K // 8
             w_base = local_slot * (N * k_words)
             s_base = local_slot * (N * n_groups)
-            for k_start in range(0, K, BLOCK_K):
-                k_idx = k_start + offs_k
-                x_vec = tl.load(x_ptr + tok_idx * K + k_idx).to(tl.float32)
+            offs_w4 = tl.arange(0, 8)
+            shifts4 = tl.arange(0, 8) * 4
 
-                word_idx = k_idx >> 3
-                shift = (k_idx & 7) << 2
-                w_ptrs = hot_w_ptr + w_base + offs_n[:, None] * k_words + word_idx[None, :]
-                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)
-                q_val = ((packed >> shift[None, :]) & 0xF).to(tl.float32)
+            for g in range(0, n_groups):
+                x_vec = tl.load(x_ptr + tok_idx * K + g * 64 + offs_k).to(tl.float32)
+                x_sum = tl.sum(x_vec, axis=0)
+                x_mat = tl.reshape(x_vec, (8, 8))
 
-                g_idx = k_idx // GROUP_SIZE
-                sc_ptrs = hot_s_ptr + s_base + offs_n[:, None] * n_groups + g_idx[None, :]
-                zp_ptrs = hot_z_ptr + s_base + offs_n[:, None] * n_groups + g_idx[None, :]
-                sc = tl.load(sc_ptrs, mask=mask_n[:, None], other=0.0).to(tl.float32)
-                zp = tl.load(zp_ptrs, mask=mask_n[:, None], other=0.0).to(tl.float32)
+                w_ptrs = hot_w_ptr + w_base + offs_n[:, None] * k_words + (g * 8 + offs_w4)[None, :]
+                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)  # [BLOCK_N, 8]
+                # Unpack [BLOCK_N, 8, 8] in registers
+                q = ((packed[:, :, None] >> shifts4[None, None, :]) & 0xF).to(tl.float32)
+                dot_q = tl.sum(tl.sum(q * x_mat[None, :, :], axis=2), axis=1)
 
-                w_deq = q_val * sc + zp
-                acc += tl.sum(w_deq * x_vec[None, :], axis=1)
+                sc = tl.load(hot_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zp = tl.load(hot_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                acc += dot_q * sc + x_sum * zp
         else:
-            # INT2 path: 16 values per int32 (50% memory traffic vs INT4)
+            # INT2 Cold Bank: 4 int32 words per 64-element group (50% HBM traffic vs INT4!)
             k_words2: tl.constexpr = K // 16
             w_base = local_slot * (N * k_words2)
             s_base = local_slot * (N * n_groups)
-            for k_start in range(0, K, BLOCK_K):
-                k_idx = k_start + offs_k
-                x_vec = tl.load(x_ptr + tok_idx * K + k_idx).to(tl.float32)
+            offs_w2 = tl.arange(0, 4)
+            shifts2 = tl.arange(0, 16) * 2
 
-                word_idx = k_idx >> 4
-                shift = (k_idx & 15) << 1
-                w_ptrs = cold_w_ptr + w_base + offs_n[:, None] * k_words2 + word_idx[None, :]
-                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)
-                q_val = ((packed >> shift[None, :]) & 0x3).to(tl.float32)
+            for g in range(0, n_groups):
+                x_vec = tl.load(x_ptr + tok_idx * K + g * 64 + offs_k).to(tl.float32)
+                x_sum = tl.sum(x_vec, axis=0)
+                x_mat = tl.reshape(x_vec, (4, 16))
 
-                g_idx = k_idx // GROUP_SIZE
-                sc_ptrs = cold_s_ptr + s_base + offs_n[:, None] * n_groups + g_idx[None, :]
-                zp_ptrs = cold_z_ptr + s_base + offs_n[:, None] * n_groups + g_idx[None, :]
-                sc = tl.load(sc_ptrs, mask=mask_n[:, None], other=0.0).to(tl.float32)
-                zp = tl.load(zp_ptrs, mask=mask_n[:, None], other=0.0).to(tl.float32)
+                w_ptrs = cold_w_ptr + w_base + offs_n[:, None] * k_words2 + (g * 4 + offs_w2)[None, :]
+                packed = tl.load(w_ptrs, mask=mask_n[:, None], other=0)  # [BLOCK_N, 4]
+                # Unpack [BLOCK_N, 4, 16] in registers
+                q = ((packed[:, :, None] >> shifts2[None, None, :]) & 0x3).to(tl.float32)
+                dot_q = tl.sum(tl.sum(q * x_mat[None, :, :], axis=2), axis=1)
 
-                w_deq = q_val * sc + zp
-                acc += tl.sum(w_deq * x_vec[None, :], axis=1)
+                sc = tl.load(cold_s_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                zp = tl.load(cold_z_ptr + s_base + offs_n * n_groups + g, mask=mask_n, other=0.0).to(tl.float32)
+                acc += dot_q * sc + x_sum * zp
 
         out_ptrs = out_ptr + slot_idx * N + offs_n
         tl.store(out_ptrs, acc.to(tl.float16), mask=mask_n)

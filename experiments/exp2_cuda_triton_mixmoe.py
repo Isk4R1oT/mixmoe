@@ -69,8 +69,33 @@ def run_geometry(name: str, e_cnt: int, k_dim: int, n_dim: int, top_k: int) -> d
     geo_res: dict[str, Any] = {
         "shape": {"E": e_cnt, "K": k_dim, "N": n_dim, "top_k": top_k},
         "fp16_mib": fp16_mib,
+        "fp16_baseline_us": {},
         "modes": {},
     }
+
+    # Measure PyTorch FP16 cuBLAS baseline (gather + bmm) for honest roofline reference
+    probs_ref = scores[0] / scores[0].sum()
+    rng_ref = np.random.default_rng(123)
+    for m_tok in (1, 4, 8):
+        x_fp = torch.randn((m_tok, k_dim), device=dev, dtype=torch.float16)
+        e_fp = torch.as_tensor(
+            np.stack([rng_ref.choice(e_cnt, size=top_k, replace=False, p=probs_ref) for _ in range(m_tok)]),
+            device=dev,
+            dtype=torch.long,
+        )
+        # Gather active experts and multiply in FP16
+        def _fp16_step(x_fp=x_fp, e_fp=e_fp) -> torch.Tensor:
+            w_sel = w_fp16[e_fp.reshape(-1)]  # [M*K, N, K_in]
+            x_rep = x_fp[:, None, :].expand(-1, top_k, -1).reshape(-1, k_dim, 1)
+            return torch.bmm(w_sel, x_rep).squeeze(-1)
+
+        geo_res["fp16_baseline_us"][f"M={m_tok}"] = bench_cuda_graph(_fp16_step)
+    print(
+        f"[{name} | {'fp16_cublas_ref':18s}] {fp16_mib:6.1f} MiB (1.00x vs FP16) "
+        f"| CG M=1:{geo_res['fp16_baseline_us']['M=1']:6.1f}us "
+        f"M=4:{geo_res['fp16_baseline_us']['M=4']:6.1f}us M=8:{geo_res['fp16_baseline_us']['M=8']:6.1f}us",
+        flush=True,
+    )
 
     for mode_name, cfg in configs:
         alloc = allocate_mixed_precision_tiers(scores, cfg)[0]

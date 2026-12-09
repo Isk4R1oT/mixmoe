@@ -51,7 +51,7 @@ class _TinyMoEModel(nn.Module):
         return x
 
 
-@pytest.mark.parametrize("dispatch_mode", ["masked", "compact"])
+@pytest.mark.parametrize("dispatch_mode", ["masked", "compact", "metal"])
 def test_mix_switch_glu_masked_and_compact_match_bit_exact(dispatch_mode: str) -> None:
     mx.random.seed(7)
     sglu = SwitchGLU(128, 64, 16)

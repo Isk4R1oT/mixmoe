@@ -48,7 +48,7 @@ def main() -> None:
         MODEL_DIR,
         MixMoEConfig(hot_ratio=0.25, hot_bits=4, cold_bits=2, hot_group_size=64, cold_group_size=64),
         importance_provider=cal_tracker,
-        dispatch_mode="masked",
+        dispatch_mode="metal",
     )
     spec_tracker = SpecMoEVerifyTracker(SpecMoEConfig(mode="budgeted", expert_budget=16))
     n_moe, n_gdn = patch_any_moe_for_specmoe(model, spec_tracker)

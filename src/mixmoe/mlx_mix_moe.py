@@ -134,7 +134,7 @@ class MixSwitchGLU(nn.Module):
         cold_bank: _QuantizedExpertBank | None,
         allocation: LayerTierAllocation,
         *,
-        dispatch_mode: str = "masked",
+        dispatch_mode: str = "metal",
     ) -> None:
         super().__init__()
         self.hot_bank = hot_bank
@@ -142,7 +142,18 @@ class MixSwitchGLU(nn.Module):
         self.allocation = allocation
         self.dispatch_mode = dispatch_mode
         self.is_hot_lut = mx.array(allocation.is_hot_mask, dtype=mx.bool_)
+        self.is_hot_u32 = mx.array(allocation.is_hot_mask.astype(np.uint32), dtype=mx.uint32)
         self.slot_lut = mx.array(allocation.local_slot, dtype=mx.uint32)
+        self.inter_dim = (
+            hot_bank.inter_dim
+            if hot_bank is not None
+            else (cold_bank.inter_dim if cold_bank is not None else 0)
+        )
+        self.out_dim = (
+            int(hot_bank.w2_w.shape[1])
+            if hot_bank is not None
+            else (int(cold_bank.w2_w.shape[1]) if cold_bank is not None else 0)
+        )
         self.freeze()
 
     @classmethod
@@ -152,7 +163,7 @@ class MixSwitchGLU(nn.Module):
         allocation: LayerTierAllocation,
         config: MixMoEConfig,
         *,
-        dispatch_mode: str = "masked",
+        dispatch_mode: str = "metal",
     ) -> MixSwitchGLU:
         """Convert an existing `SwitchGLU` (or fused `SwitchGLU`) layer-by-layer into `MixSwitchGLU`."""
         if hasattr(switch_mlp, "gate_proj") and hasattr(switch_mlp, "up_proj"):
@@ -215,6 +226,45 @@ class MixSwitchGLU(nn.Module):
             x_exp = mx.expand_dims(x, (-2, -3))
             out = self.cold_bank.forward_slots(x_exp, self.slot_lut[indices])
             return out.squeeze(-2)
+
+        if (
+            self.dispatch_mode == "metal"
+            and self.hot_bank.bits == 4
+            and self.cold_bank.bits == 2
+            and self.hot_bank.group_size == 64
+            and self.cold_bank.group_size == 64
+        ):
+            from mixmoe.mlx_metal_kernel import metal_mix_qmv_gs64, metal_mix_w13_swiglu_gs64
+
+            act = metal_mix_w13_swiglu_gs64(
+                x,
+                indices,
+                self.is_hot_u32,
+                self.slot_lut,
+                self.hot_bank.w13_w,
+                self.hot_bank.w13_s,
+                self.hot_bank.w13_b,
+                self.cold_bank.w13_w,
+                self.cold_bank.w13_s,
+                self.cold_bank.w13_b,
+                inter_dim=self.inter_dim,
+                in_dim=h_dim,
+            )
+            return metal_mix_qmv_gs64(
+                act,
+                indices,
+                self.is_hot_u32,
+                self.slot_lut,
+                self.hot_bank.w2_w,
+                self.hot_bank.w2_s,
+                self.hot_bank.w2_b,
+                self.cold_bank.w2_w,
+                self.cold_bank.w2_s,
+                self.cold_bank.w2_b,
+                out_dim=self.out_dim,
+                in_dim=self.inter_dim,
+                x_stride_div=1,
+            )
 
         is_hot = self.is_hot_lut[indices]  # [..., K] bool
         local_slots = self.slot_lut[indices]  # [..., K] uint32
@@ -362,7 +412,7 @@ def patch_any_moe_for_mixmoe(
     config: MixMoEConfig,
     *,
     importance_provider: ExpertImportanceProvider | None = None,
-    dispatch_mode: str = "compact",
+    dispatch_mode: str = "metal",
 ) -> MixMoEPatchReport:
     """Convert ANY MLX MoE model in-place (layer-by-layer) to Mixed-Precision `MixSwitchGLU`.
 
@@ -425,7 +475,7 @@ def load_mlx_moe_as_mixmoe(
     config: MixMoEConfig,
     *,
     importance_provider: ExpertImportanceProvider | None = None,
-    dispatch_mode: str = "masked",
+    dispatch_mode: str = "metal",
 ) -> tuple[nn.Module, Any, MixMoEPatchReport]:
     """Streaming lazy loader that converts ANY HuggingFace/MLX MoE checkpoint directly into
     `MixSwitchGLU` layer-by-layer without ever materializing full 4-bit MoE weights in RAM.

@@ -18,4 +18,4 @@ __all__ = [
     "allocate_mixed_precision_tiers",
     "compute_proxy_importance",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
